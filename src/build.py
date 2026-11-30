@@ -139,9 +139,9 @@ def main():
     image.extend(b'\xff'*(offset-len(image)));image.extend(payload)
     if len(image)-16>0x20000:raise ValueError('exceeds original application sector')
     dist=ROOT/'dist';dist.mkdir(exist_ok=True)
-    name='GTE_ALL_EXP055.bin';(dist/name).write_bytes(image)
+    name='GTE_ALL_EXP056.bin';(dist/name).write_bytes(image)
     (dist/'GTE_STOCK_Ver04.bin').write_bytes(stock)
-    manifest={'artifact':name,'version':'0.55','status':'experimental_unvalidated_on_hardware','stock_sha256':STOCK_HASH,
+    manifest={'artifact':name,'version':'0.56','status':'experimental_unvalidated_on_hardware','stock_sha256':STOCK_HASH,
               'sha256':hashlib.sha256(image).hexdigest(),'bytes':len(image),'extension_bytes':len(payload),
               'extension_address':hex(EXT),'reserved_ram':['0x20001000','0x20001800'],
               'patches':patches,'symbols':{k:hex(v) for k,v in symbols.items() if k.startswith('patch_')},
@@ -159,6 +159,10 @@ def main():
                   'observations are spaced at least 100 ticks; a gap over 400 ticks, target change, drift or leaving tolerance resets the window',
                   'retain original homing, shutdown, stall and travel-limit checks; no timed return to infinity',
                   'video AF identity, capabilities and instruction handlers retained; shared movement completion timing can change'],
+              'changes_from_055':[
+                  'in normal boot, report one fixed camera aperture: F2.0 for G35',
+                  'retain the original adjustable aperture range when Fn is held at power-on so focal-length registration remains available',
+                  'retain native E-mount identity and all 0.55 focus and motor behavior'],
               'settled_completion_policy':{
                   'stock_timer_tick_us_nominal':10,'minimum_settle_ticks':1200,
                   'minimum_settle_ms_nominal':12,'target_tolerance_counts':3,
@@ -187,9 +191,11 @@ def main():
                   'user could not confirm further speed improvement with 0.54 and requested bottleneck review',
                   'user cancelled automatic return, paused video AF work and requested another speed increase'],
               'not_yet_verified':[
-                  'actual 0.55 focus completion latency, settling, overshoot, current and temperature',
+                  'A7 IV body dial actually locks at F2.0 in normal G35 mode',
+                  'Fn registration still accepts F5.6, persists 35mm and returns to F2.0 after remount',
+                  'actual 0.56 focus completion latency, settling, overshoot, current and temperature',
                   'the new drive policy with every physical lens and target distance',
-                  'actual 0.55 update and recovery behavior']}
+                  'actual 0.56 update and recovery behavior']}
     (dist/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
     (build/'symbols.json').write_text(json.dumps(symbols,indent=2)+'\n')
     print(json.dumps({k:manifest[k] for k in ['artifact','bytes','extension_bytes','sha256','status']},indent=2))

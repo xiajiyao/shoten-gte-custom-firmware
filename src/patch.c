@@ -1,5 +1,5 @@
 /* Experimental SHOTEN GTE .04 extension. Not hardware-validated.
- * 0.55 retains the 0.54 drive ceiling and adds guarded settled-target completion.
+ * 0.56 keeps 0.55 motion behavior and restores the fixed shooting aperture.
  * Calibration, PID gains, PWM timing and mechanical limits are retained.
  * Fixed addresses are accepted only for the exact stock SHA-256 in build.py.
  */
@@ -19,6 +19,7 @@
 #define MAGIC 0x47544531u
 #define STOCK_QUEUE ((void (*)(uint32_t,uint32_t,uint32_t,uint32_t))0x0802233du)
 #define STOCK_MOTOR_STOP ((void (*)(void))0x08022089u)
+#define FN_BOOT_MODE B(0x20000446)
 
 struct context {
     uint32_t magic;
@@ -218,7 +219,7 @@ static void descriptions(void) {
     const struct lens_profile *p=profile();
     capability();
     volatile uint8_t *m7=PTR(0x20000041);
-    m7[6]=1; m7[12]=0x55; /* experimental version 0.55, not an official .05 */
+    m7[6]=1; m7[12]=0x56; /* experimental version 0.56, not an official .05 */
     put16(m7+15,0xc563u+index_now());
     volatile uint8_t *m8=PTR(0x20000081);
     m8[15]=1; /* native single-position feedback; no eight-sample trace claim */
@@ -235,6 +236,21 @@ static void descriptions(void) {
     if(index_now()==5) { /* actual maximum aperture at the telephoto preset */
         put16(m8+6,0x1500);m8[26]=0x56;
         m5[50]=m5[52]=m5[57]=0x30;
+    }
+    /* The stock boot reads Fn on GPIOB pin 12 and records its registration
+     * session at 0x20000446. Keep the original aperture range there so F2.8
+     * through F16 can still select one of the six focal-length profiles.
+     * In a normal session, a single reported aperture removes the body's
+     * dial range while preserving native-lens identity and physical iris
+     * control at the adapted lens. For G35 this is F2.0 (0x1200 / 0x18).
+     */
+    if(!FN_BOOT_MODE) {
+        unsigned fixed=get16(m8+6);
+        put16(m8+8,fixed);       /* 0x08 minimum = maximum */
+        put16(m5+6,fixed);       /* 0x05 current aperture, twice */
+        put16(m5+8,fixed);
+        m5[52]=m5[50];          /* 0x05 second maximum */
+        m5[58]=m5[50];          /* 0x05 minimum */
     }
 }
 

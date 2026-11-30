@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish hash-checked historical experimental releases with GitHub Actions."""
+"""Publish hash-checked experimental releases with GitHub Actions."""
 
 import hashlib
 import json
@@ -16,6 +16,7 @@ EXPECTED = {
     "53": (32188, "f4d1828e27f09b1b133680d02cbb061c33a1c1f295f9ffd0e74a827cdb458308"),
     "54": (32184, "1cad2387744d792c6aa0a071b94e4f6330306c6fb6ad2f5a2426ed8f13a4352a"),
     "55": (32472, "01abe933e35a26572aa3fac63c741d69ae3bda55023a74de35796c9ade94373c"),
+    "56": (32524, "e53271a57c4fd509944b335d60a3ad2be4846bc2de944c8bd278fc9a9e2a4794"),
 }
 
 

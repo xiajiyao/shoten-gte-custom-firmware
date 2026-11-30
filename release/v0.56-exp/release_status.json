@@ -1,0 +1,33 @@
+{
+  "tag": "v0.56-exp",
+  "camera_version": "0.56",
+  "release_date": "2026-11-30",
+  "release_type": "experimental_prerelease",
+  "artifact": "GTE_ALL_EXP056.bin",
+  "bytes": 32524,
+  "sha256": "e53271a57c4fd509944b335d60a3ad2be4846bc2de944c8bd278fc9a9e2a4794",
+  "hardware_feedback_scope": {
+    "adapter": "SHOTEN GTE V01.02",
+    "camera": "Sony A7 IV / ILCE-7M4",
+    "camera_firmware": "6.02",
+    "lens": "Planar G35mm f/2",
+    "registration_method": "Fn held at startup, F5.6 capture, power off, detach and reattach"
+  },
+  "user_reported": {
+    "installed_056": true,
+    "body_aperture_locked_at_f2_after_official_registration": true,
+    "further_testing_planned": true
+  },
+  "not_yet_confirmed_on_056": [
+    "half-press live-view black flash resolved",
+    "G35 EXIF focal length after update",
+    "focus speed and accuracy",
+    "other lens presets or camera bodies",
+    "long-term motor and thermal behavior"
+  ],
+  "cpu_verification": {
+    "status": "PASS",
+    "assertion_count": 8402,
+    "hardware_tested_by_emulator": false
+  }
+}

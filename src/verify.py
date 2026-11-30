@@ -335,6 +335,9 @@ def compare_053_protocol_and_drive(board,stock,index):
     check(hashlib.sha256(previous).hexdigest()=='f4d1828e27f09b1b133680d02cbb061c33a1c1f295f9ffd0e74a827cdb458308',
           'comparison baseline is the exact user-tested 0.53 image')
     old=Board(previous,stock,index)
+    # Compare the unchanged protocol in registration mode; normal mode now
+    # intentionally narrows the aperture range in 0x05 and 0x08.
+    board.u.mem_write(0x20000446,b'\x01')
     for now in [0,7,32,100,250,467,500]:
         for b in [old,board]:
             b.w16(0x200006c0,now);b.w16(0x200006c4,now)
@@ -343,7 +346,7 @@ def compare_053_protocol_and_drive(board,stock,index):
             check(board.prepare(mid,n)==old.prepare(mid,n),
                   '0.53 capabilities, status, optical descriptions and lens name preserved')
     a=bytearray(board.prepare(7,43));b=bytearray(old.prepare(7,43))
-    check(a[12]==0x55 and b[12]==0x53,'firmware version advances from 0.53 to 0.55')
+    check(a[12]==0x56 and b[12]==0x53,'firmware version advances from 0.53 to 0.56')
     for packet in [a,b]:packet[12]=0;packet[-3:-1]=b'\0\0'
     check(a==b,'camera identity differs only in version and corresponding checksum')
     for b in [old,board]:b.request(0x3d,b'\0')
@@ -488,7 +491,7 @@ def settled_completion_checks(image,stock,index):
     for tick in range(100,1200,100):poll(b,tick,100)
     check(not stopped(b),'clock reset starts a new observation window')
     poll(b,1200,100);check(stopped(b),'settling resumes after a complete post-reset interval')
-    return {'prior_054_stop_ticks':latencies[0],'new_055_stop_ticks':latencies[1],
+    return {'prior_054_stop_ticks':latencies[0],'new_056_stop_ticks':latencies[1],
             'nominal_stock_tick_us':10,'physical_motor_or_camera_timing_measured':False}
 
 def dma_cycle(board,mid,n):
@@ -511,9 +514,55 @@ def dma_cycle(board,mid,n):
     board.w16(0x20000586,4);board.call(0x08021d70)
     check(board.r16(0x2000058a)==0 and board.read(0x20000585,1)==b'\0','stock transmitter completes and releases busy state')
 
+def aperture_mode_checks(image,stock,index):
+    previous=(ROOT/'../release/v0.55-exp/GTE_ALL_EXP055.bin').read_bytes()
+    check(hashlib.sha256(previous).hexdigest()==
+          '01abe933e35a26572aa3fac63c741d69ae3bda55023a74de35796c9ade94373c',
+          'aperture comparison uses the exact published 0.55 image')
+    for held in (False,True):
+        current=Board(image,stock,index,False)
+        prior=Board(previous,stock,index,False)
+        for b in (current,prior):
+            # Run the original boot's GPIOB pin-12 check, not a fabricated
+            # value for its 0x20000446 registration-session flag.
+            b.w32(0x40020410,0 if held else 0x1000)
+            b.u.emu_start(0x08022e04|1,0x08022e1e,count=1000)
+            check(b.read(0x20000446,1)==bytes([int(held)]),
+                  'stock Fn boot check sets the expected registration flag')
+            b.request(0x0b,b'\0\0')
+        m8=current.prepare(8,210);m5=current.prepare(5,105)
+        old8=prior.prepare(8,210);old5=prior.prepare(5,105)
+        check(current.prepare(7,43)[6]==1,'native identity retained in both aperture modes')
+        if held:
+            check(m8==old8 and m5==old5,
+                  'Fn registration mode preserves both 0.55 aperture descriptors')
+            check(int.from_bytes(m8[8:10],'little')>int.from_bytes(m8[6:8],'little'),
+                  'Fn registration mode retains the adjustable aperture range')
+        else:
+            fixed=m8[6:8]
+            check(m8[8:10]==fixed,'normal mode reports one fixed aperture in 0x08')
+            check(m5[6:10]==fixed*2,'normal status reports the same fixed aperture')
+            check(m5[50]==m5[52]==m5[57]==m5[58],
+                  'normal 0x05 aperture descriptor reports one fixed value')
+            if index==2:check(fixed==b'\x00\x12','G35 normal mode reports F2.0')
+    if index==0:
+        # Stop immediately before the original Flash writer. The original
+        # 0x1B handler must still decode F5.6 as the G35 registration code.
+        b=Board(image,stock,index,False)
+        b.w32(0x40020410,0)
+        b.u.emu_start(0x08022e04|1,0x08022e1e,count=1000)
+        b.request(0x0b,b'\0\0')
+        b.u.mem_write(0x20000590,frame(0x1b,b'\x00\x15'+bytes(8)))
+        b.u.reg_write(UC_ARM_REG_SP,0x20000d40)
+        b.u.reg_write(UC_ARM_REG_LR,RETURN|1)
+        b.u.emu_start(0x08020b64|1,0x0802244c,count=100000)
+        check(b.u.reg_read(UC_ARM_REG_PC)==0x0802244c and
+              b.u.reg_read(UC_ARM_REG_R1)==2,
+              'Fn F5.6 capture still selects G35 before the stock Flash writer')
+
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('stock',type=Path);a=ap.parse_args()
-    stock=a.stock.read_bytes();image=(ROOT/'dist/GTE_ALL_EXP055.bin').read_bytes()
+    stock=a.stock.read_bytes();image=(ROOT/'dist/GTE_ALL_EXP056.bin').read_bytes()
     manifest=json.loads((ROOT/'dist/manifest.json').read_text())
     check(hashlib.sha256(stock).hexdigest()==build.STOCK_HASH,'known stock hash')
     check(hashlib.sha256(image).hexdigest()==manifest['sha256'],'output hash matches manifest')
@@ -532,10 +581,11 @@ def main():
         check(early_id[6]==1 and int.from_bytes(early_id[15:17],'little')==0xc563+i,'saved lens selected before the early identity handshake')
         b=Board(image,stock,i)
         m7=b.prepare(7,43);check(m7[6]==1,'native E-mount identity')
-        check(m7[12]==0x55,'camera-facing experimental version is 0.55')
+        check(m7[12]==0x56,'camera-facing experimental version is 0.56')
         check(int.from_bytes(m7[15:17],'little')==0xc563+i,'per-lens experimental ID')
         m8=b.prepare(8,210);check(m8[15]==1,'native single-position feedback descriptor')
         m5=b.prepare(5,105);check(int.from_bytes(m5[30:32],'little')==p['nominal']*10,'selected lens focal length')
+        aperture_mode_checks(image,stock,i)
         mantissa=((m5[44]&15)<<8)|m5[45]
         expected=(p['bfd']+p['pupil_front'])/p['actual']
         check(abs(mantissa/1024-expected)<0.002,'per-lens pupil magnification row matches physical baseline')
@@ -572,8 +622,13 @@ def main():
                             'relative_ceiling_increase_percent':40,'pwm_period_counts':8400,
                             'actual_motor_speed_gain_measured':False},
             'video_af':{'native_identity_retained':True,'new_video_handlers_added':False,
-                        'sampled_descriptors_and_static_status_match_053':True,'recording_tested':False,
+                        'fn_mode_descriptors_match_055':True,'normal_aperture_range_changed':True,
+                        'recording_tested':False,
                         'shared_movement_completion_timing_changes':True},
+            'aperture':{'normal_g35_reported_f_number':'F2.0',
+                        'normal_range_fixed':True,'fn_registration_range_retained':True,
+                        'fn_f56_dispatch_reaches_g35_flash_writer':True,
+                        'camera_dial_lock_observed':False},
             'regressions':{'051_stop_leaves_physical_drive_active':'REPRODUCED',
                            '051_native_position_inconsistent':'REPRODUCED',
                            '051_incorrect_motor_start_state':'REPRODUCED',
