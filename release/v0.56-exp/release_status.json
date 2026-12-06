@@ -16,8 +16,24 @@
   "user_reported": {
     "installed_056": true,
     "body_aperture_locked_at_f2_after_official_registration": true,
-    "further_testing_planned": true
+    "two_days_use_without_other_obvious_problems": true,
+    "battery_drain_feels_higher": true,
+    "idle_motor_motion_sound_or_obvious_heat_noticed": false,
+    "old_firmware_same_conditions_comparison_available": false
   },
+  "known_issues": [
+    {
+      "reported_on": "2026-12-06",
+      "description": "User reports battery charge continuing to fall while the camera is turned off",
+      "status": "reported_unquantified",
+      "cause_confirmed": false,
+      "missing_evidence": [
+        "battery drain rate",
+        "adapter connection state while off",
+        "comparison with adapter removed or previous firmware"
+      ]
+    }
+  ],
   "not_yet_confirmed_on_056": [
     "half-press live-view black flash resolved",
     "G35 EXIF focal length after update",

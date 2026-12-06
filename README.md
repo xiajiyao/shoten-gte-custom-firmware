@@ -27,6 +27,8 @@ Experimental firmware extension for the SHOTEN GTE Contax G → Sony E autofocus
 
 下载 GitHub 仓库里的 BIN 时，请使用文件页面的 **Download raw file**；不要把网页另存为 `.bin`。也可以下载完整发布包后解压。
 
+**已知待查问题（使用者反馈，2026-12-06）**：0.56 在相机关机后仍观察到电池持续掉电。耗电幅度、关机时的连接状态、与旧固件或取下接环后的对照及根因均未确认；目前不能据此认定由 0.56 固件造成。固件文件未因这条记录而改动。
+
 ## 适用范围与限制
 
 | 项目 | 当前状态 |
