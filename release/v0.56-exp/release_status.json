@@ -19,18 +19,28 @@
     "two_days_use_without_other_obvious_problems": true,
     "battery_drain_feels_higher": true,
     "idle_motor_motion_sound_or_obvious_heat_noticed": false,
-    "old_firmware_same_conditions_comparison_available": false
+    "old_firmware_same_conditions_comparison_available": false,
+    "old_firmware_short_off_comparison_available": true,
+    "old_firmware_comparison_limit": "0.55 was observed for about two hours only; displayed battery percentage did not fall"
   },
   "known_issues": [
     {
       "reported_on": "2026-12-06",
       "description": "User reports battery charge continuing to fall while the camera is turned off",
-      "status": "reported_unquantified",
+      "status": "initial_long_off_event_not_matched_by_shorter_tests_with_different_battery",
       "cause_confirmed": false,
+      "observations": [
+        "0.56 attached with genuine Sony battery while camera off for more than 24 hours: displayed battery percentage 50% to 0%",
+        "same battery and similar off duration with native lens: no comparable drain",
+        "stock GTE firmware: no comparable off-state drain reported",
+        "0.55 attached while camera off for about two hours: displayed percentage unchanged",
+        "0.56 with a different third-party battery off for about 12 hours: displayed percentage remained 68%; after several photos it quickly fell to 48%",
+        "0.56 with fully charged third-party battery off for about 10 hours: displayed percentage unchanged on startup; no photos taken"
+      ],
       "missing_evidence": [
-        "battery drain rate",
-        "adapter connection state while off",
-        "comparison with adapter removed or previous firmware"
+        "matched long-duration comparison using the same genuine Sony battery",
+        "measured off-state current",
+        "cause of the first non-reproduced off-state loss and the 68%-to-48% drop after shooting"
       ]
     }
   ],
