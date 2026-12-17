@@ -1,0 +1,215 @@
+diff --git a/src/build.py b/src/build.py
+index 526529d..93a7bf9 100644
+--- a/src/build.py
++++ b/src/build.py
+@@ -131,8 +131,6 @@ def main():
+     for addr,name,expected in [(0x08020b64,'patch_dispatch_entry','f8b5f14847798679'),
+                                (0x080221b4,'patch_prepare_entry','38b504460d460b2c'),
+                                (0x08021544,'patch_drive_limit','044a11684a429042'),
+-                               (0x08022e20,'patch_service_entry','fef7eefdfef7a4ff'),
+-                               (0x08022e40,'patch_ready_entry','234890f800010328'),
+                                (0x08021c94,'patch_motion_poll_entry','10b5314800780028')]:
+         off=addr-APP+16
+         if stock[off:off+8].hex()!=expected:raise ValueError('hook bytes do not match stock image')
+@@ -141,9 +139,9 @@ def main():
+     image.extend(b'\xff'*(offset-len(image)));image.extend(payload)
+     if len(image)-16>0x20000:raise ValueError('exceeds original application sector')
+     dist=ROOT/'dist';dist.mkdir(exist_ok=True)
+-    name='GTE_ALL_EXP064.bin';(dist/name).write_bytes(image)
++    name='GTE_ALL_EXP063.bin';(dist/name).write_bytes(image)
+     (dist/'GTE_STOCK_Ver04.bin').write_bytes(stock)
+-    manifest={'artifact':name,'version':'0.64','status':'experimental_unvalidated_on_hardware','stock_sha256':STOCK_HASH,
++    manifest={'artifact':name,'version':'0.63','status':'experimental_unvalidated_on_hardware','stock_sha256':STOCK_HASH,
+               'sha256':hashlib.sha256(image).hexdigest(),'bytes':len(image),'extension_bytes':len(payload),
+               'extension_address':hex(EXT),'reserved_ram':['0x20001000','0x20001800'],
+               'patches':patches,'symbols':{k:hex(v) for k,v in symbols.items() if k.startswith('patch_')},
+@@ -154,11 +152,6 @@ def main():
+                         'af_accuracy_improved_verified':False,'af_s_supported':False,
+                         'two_second_auto_return_implemented':False,'drive_ceiling_increased':True,
+                         'motor_speed_increase_measured':False},
+-              'changes_from_060':['normal G35 only: advertise and answer 22/2E queries, retain explicit Stop and bounded Move parsing'],
+-              'changes_from_063':[
+-                  'guard pending TX descriptors in normal states 5/6, serialize 05/06 with requests',
+-                  'four deferred class 2 queries (19/1B/28 hex), stock RX slot on overflow',
+-                  '03/04 and power-down bypass the query FIFO and retain stock busy guard'],
+               'changes_from_054':[
+                   'retain the exact 0.54 drive limit and taper; no additional increase in peak drive',
+                   'complete a normal AF move after repeated stable in-tolerance position observations, followed by the original physical stop',
+@@ -174,6 +167,7 @@ def main():
+               'touch_freeze_resolved_on_camera':False,
+               'changes_from_058':['synchronize 05/28 distances and fixed descriptors, restrict registration to Fn boot, settle fixed iris immediately'],
+               'touch_tracking_latency_verified':False,
++              'changes_from_060':['normal G35 only: advertise and answer 22/2E queries, retain explicit Stop and bounded Move parsing'],
+               'settled_completion_policy':{
+                   'stock_timer_tick_us_nominal':10,'minimum_settle_ticks':1200,
+                   'minimum_settle_ms_nominal':12,'target_tolerance_counts':3,
+@@ -202,12 +196,11 @@ def main():
+                   'user could not confirm further speed improvement with 0.54 and requested bottleneck review',
+                   'user cancelled automatic return, paused video AF work and requested another speed increase'],
+               'not_yet_verified':[
+-                  'touch tracking selection and retargeting before exposure, physical RX timing',
+                   'A7 IV body dial actually locks at F2.0 in normal G35 mode',
+                   'Fn registration still accepts F5.6, persists 35mm and returns to F2.0 after remount',
+-                  'actual 0.64 focus completion latency, settling, overshoot, current and temperature',
++                  'actual 0.63 focus completion latency, settling, overshoot, current and temperature',
+                   'the new drive policy with every physical lens and target distance',
+-                  'actual 0.64 update and recovery behavior']}
++                  'actual 0.63 update and recovery behavior']}
+     (dist/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
+     (build/'symbols.json').write_text(json.dumps(symbols,indent=2)+'\n')
+     print(json.dumps({k:manifest[k] for k in ['artifact','bytes','extension_bytes','sha256','status']},indent=2))
+diff --git a/src/entries.S b/src/entries.S
+index c5f0194..61ce28c 100644
+--- a/src/entries.S
++++ b/src/entries.S
+@@ -68,24 +68,3 @@ patch_motion_poll_entry:
+   ldr r12, =0x08021c9d
+   bx r12
+ .ltorg
+-
+-/* Replace the two main-loop calls. Keep the stock RX pin check at 2e28. */
+-.balign 4
+-.global patch_service_entry
+-.thumb_func
+-patch_service_entry:
+-  bl patch_service
+-  ldr r12, =0x08022e29
+-  bx r12
+-
+-/* Supply the condition for the original BNE at 2e48. Stock busy guard
+- * and dispatcher (including the caller's r4) stay in place. */
+-.balign 4
+-.global patch_ready_entry
+-.thumb_func
+-patch_ready_entry:
+-  bl patch_ready
+-  cmp r0, #1
+-  ldr r12, =0x08022e49
+-  bx r12
+-.ltorg
+diff --git a/src/patch.c b/src/patch.c
+index 31a1659..31de7c7 100644
+--- a/src/patch.c
++++ b/src/patch.c
+@@ -1,5 +1,5 @@
+ /* Experimental SHOTEN GTE .04 extension. Not hardware-validated.
+- * 0.64 serializes pending replies on the 0.63 G35 query baseline.
++ * 0.63 G35 position/distance queries using the existing 0.60 focus model.
+  * Calibration, PID gains, PWM timing and mechanical limits are retained.
+  * Fixed addresses are accepted only for the exact stock SHA-256 in build.py.
+  */
+@@ -21,8 +21,6 @@
+ #define STOCK_MOTOR_STOP ((void (*)(void))0x08022089u)
+ #define FN_BOOT_MODE B(0x20000446)
+
+-enum { SLOTS = 4 };
+-struct query { uint8_t id, param; };
+ struct context {
+     uint32_t magic;
+     uint8_t file_selected, file_p0, file_p1, file_seq;
+@@ -32,8 +30,6 @@ struct context {
+     uint16_t settle_anchor, settle_goal;
+     uint8_t settling, settle_samples;
+     uint8_t answer_bytes, answers[12];
+-    uint8_t head, used;
+-    struct query fifo[SLOTS];
+ };
+ _Static_assert(sizeof(struct context) <= 0x100, "context exceeds reservation");
+
+@@ -243,7 +239,7 @@ static void descriptions(void) {
+     const struct lens_profile *p=profile();
+     capability();
+     volatile uint8_t *m7=PTR(0x20000041);
+-    m7[6]=1; m7[12]=0x64; /* experimental version 0.64, not an official .05 */
++    m7[6]=1; m7[12]=0x63; /* experimental version 0.63, not an official .05 */
+     put16(m7+15,0xc563u+index_now());
+     volatile uint8_t *m8=PTR(0x20000081);
+     m8[15]=1; /* native single-position feedback; no eight-sample trace claim */
+@@ -299,74 +295,6 @@ static void trailing_stop(unsigned off,unsigned end) {
+     }
+ }
+
+-#define STOCK_STATUS ((void (*)(void))0x08021a01u)
+-#define STOCK_TX     ((void (*)(void))0x08021d71u)
+-#define RX_STATE B(0x20000690)
+-#define SESSION B(0x20000441)
+-
+-static void fixed_iris(unsigned param) {
+-    volatile uint8_t *iris=PTR(0x2000027d);
+-    unsigned fixed=get16(PTR(0x20000081)+6);
+-    put16(iris+6,fixed);put16(iris+8,fixed);
+-    iris[10]=0;iris[15]|=1;
+-    STOCK_QUEUE(0x1b,param,19,20);
+-}
+-
+-static int normal_session(void) {
+-    unsigned state=SESSION;
+-    return (state==5 || state==6) && !FN_BOOT_MODE && CTX->magic==MAGIC;
+-}
+-
+-static int tx_occupied(void) {
+-    /* Length is set immediately. Busy alone misses the pre-DMA delay. */
+-    return H(0x2000058a) || B(0x20000585) || B(0x20000584);
+-}
+-
+-/* Only the foreground loop owns this FIFO. Leave timekeeping, DMA, IRQ
+- * and the original per-frame delay entirely to the stock transmitter. */
+-void patch_service(void) {
+-    if(!normal_session()) {
+-        CTX->used=CTX->head=0;
+-        STOCK_STATUS();
+-    } else if(!tx_occupied()) {
+-        if(SESSION==6) {
+-            STOCK_STATUS(); /* complete the 05/06 pair first */
+-        } else if(CTX->used) {
+-            unsigned i=CTX->head;
+-            unsigned id=CTX->fifo[i].id, param=CTX->fifo[i].param;
+-            CTX->head=(i+1)%SLOTS;
+-            CTX->used--;
+-            if(id==0x1b)fixed_iris(param);
+-            else STOCK_QUEUE(id,param,id==0x19?10:44,20);
+-        } else if(RX_STATE!=3) {
+-            STOCK_STATUS(); /* leave the 05 request flag set until serviced */
+-        }
+-    }
+-    STOCK_TX();
+-}
+-
+-int patch_ready(void) {
+-    if(RX_STATE!=3)return 0;
+-    if(!normal_session())return 1;
+-    unsigned id=RX[5], n;
+-    /* Cyclic inputs do not schedule replies. Power-down intentionally
+-     * supersedes outstanding queries, with stock busy and validation. */
+-    if(id==3 || id==4 || id==0x16)return 1;
+-    if(!tx_occupied() && !CTX->used && SESSION!=6)return 1;
+-    /* Derive descriptors only from validated, self-contained requests.
+-     * All other frames wait in the original RX slot. Never write RX data. */
+-    if(CTX->used<SLOTS && RX[3]==2 &&
+-       (id==0x19 || id==0x28 || id==0x1b) && rx_valid(&n) &&
+-       n==(id==0x1b?19u:10u)) {
+-        unsigned i=(CTX->head+CTX->used)%SLOTS;
+-        CTX->fifo[i].id=(uint8_t)id;
+-        CTX->fifo[i].param=RX[6];
+-        CTX->used++;
+-        RX_STATE=0;
+-    }
+-    return 0;
+-}
+-
+ /* Called instead of the stock input dispatcher; 0 delegates to its unchanged
+  * first instructions, 1 consumes this input. The stock RX buffer is reused.
+  */
+@@ -390,7 +318,11 @@ int patch_dispatch(void) {
+          * the request has no valid registration code. Outside Fn boot
+          * keep the existing stock TX template and queue, never write Flash. */
+         if(n==19 && RX[3]==2) {
+-            fixed_iris(RX[6]);
++            volatile uint8_t *iris=PTR(0x2000027d);
++            unsigned fixed=get16(PTR(0x20000081)+6);
++            put16(iris+6,fixed);put16(iris+8,fixed);
++            iris[10]=0;iris[15]|=1;
++            STOCK_QUEUE(0x1b,RX[6],19,20);
+         }
+         return 1;
+     }

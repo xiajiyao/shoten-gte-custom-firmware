@@ -1,0 +1,150 @@
+diff --git a/src/build.py b/src/build.py
+index 09330d3..febb57b 100644
+--- a/src/build.py
++++ b/src/build.py
+@@ -139,9 +139,9 @@ def main():
+     image.extend(b'\xff'*(offset-len(image)));image.extend(payload)
+     if len(image)-16>0x20000:raise ValueError('exceeds original application sector')
+     dist=ROOT/'dist';dist.mkdir(exist_ok=True)
+-    name='GTE_ALL_EXP060.bin';(dist/name).write_bytes(image)
++    name='GTE_ALL_EXP058.bin';(dist/name).write_bytes(image)
+     (dist/'GTE_STOCK_Ver04.bin').write_bytes(stock)
+-    manifest={'artifact':name,'version':'0.60','status':'experimental_unvalidated_on_hardware','stock_sha256':STOCK_HASH,
++    manifest={'artifact':name,'version':'0.58','status':'experimental_unvalidated_on_hardware','stock_sha256':STOCK_HASH,
+               'sha256':hashlib.sha256(image).hexdigest(),'bytes':len(image),'extension_bytes':len(payload),
+               'extension_address':hex(EXT),'reserved_ram':['0x20001000','0x20001800'],
+               'patches':patches,'symbols':{k:hex(v) for k,v in symbols.items() if k.startswith('patch_')},
+@@ -165,8 +165,6 @@ def main():
+                   'retain native E-mount identity and all 0.55 focus and motor behavior'],
+               'changes_from_056':['handle explicit Stop after known-length unsupported records in normal class-1 AF packets'],
+               'touch_freeze_resolved_on_camera':False,
+-              'changes_from_058':['synchronize 05/28 distances and fixed descriptors, restrict registration to Fn boot, settle fixed iris immediately'],
+-              'touch_tracking_latency_verified':False,
+               'settled_completion_policy':{
+                   'stock_timer_tick_us_nominal':10,'minimum_settle_ticks':1200,
+                   'minimum_settle_ms_nominal':12,'target_tolerance_counts':3,
+@@ -197,9 +195,9 @@ def main():
+               'not_yet_verified':[
+                   'A7 IV body dial actually locks at F2.0 in normal G35 mode',
+                   'Fn registration still accepts F5.6, persists 35mm and returns to F2.0 after remount',
+-                  'actual 0.60 focus completion latency, settling, overshoot, current and temperature',
++                  'actual 0.58 focus completion latency, settling, overshoot, current and temperature',
+                   'the new drive policy with every physical lens and target distance',
+-                  'actual 0.60 update and recovery behavior']}
++                  'actual 0.58 update and recovery behavior']}
+     (dist/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
+     (build/'symbols.json').write_text(json.dumps(symbols,indent=2)+'\n')
+     print(json.dumps({k:manifest[k] for k in ['artifact','bytes','extension_bytes','sha256','status']},indent=2))
+diff --git a/src/patch.c b/src/patch.c
+index 1619071..1329ff6 100644
+--- a/src/patch.c
++++ b/src/patch.c
+@@ -1,5 +1,5 @@
+ /* Experimental SHOTEN GTE .04 extension. Not hardware-validated.
+- * 0.60 lab aligns fixed-aperture live and capture feedback.
++ * 0.58 lab keeps 0.58 and handles trailing Stop after known unsupported records.
+  * Calibration, PID gains, PWM timing and mechanical limits are retained.
+  * Fixed addresses are accepted only for the exact stock SHA-256 in build.py.
+  */
+@@ -24,7 +24,7 @@
+ struct context {
+     uint32_t magic;
+     uint8_t file_selected, file_p0, file_p1, file_seq;
+-    uint8_t profile_seen, rx_invalid, capture_iris, reserved;
++    uint8_t profile_seen, rx_invalid, reserved[2];
+     uint32_t file_requests, focus_commands, unsupported_commands;
+     uint32_t settle_since, settle_last, early_completions;
+     uint16_t settle_anchor, settle_goal;
+@@ -145,24 +145,14 @@ int patch_drive_limit(int demand) {
+     return demand;
+ }
+
+-static unsigned distance_mm(unsigned count) {
+-    unsigned m=limit();
+-    if(!count || !m)return 0;
+-    unsigned x=(count*4500u)/m;
+-    if(!x)return 0;
+-    unsigned lens=profile()->focal_mm10;
+-    return lens*(lens*100u+x)/(10u*x);
+-}
+-
+-/* Same rigid-lens estimate for both channels. Keep -1 at infinity and
+- * saturate at -128 rather than wrapping short distances to positive. */
+-static uint8_t coarse_distance(unsigned mm) {
+-    unsigned d=mm?(32000u+mm/2)/mm:1;
+-    return (uint8_t)(0u-(d>128?128:(d?d:1)));
+-}
+-
+-static unsigned encode_distance(unsigned mm) {
+-    if(!mm)return 0x700;
++static unsigned distance_code(unsigned count) {
++    if(!count)return 0x700;
++    const struct lens_profile *p=profile();
++    unsigned m=limit();if(!m)return 0x700;
++    unsigned x=(count*4500u)/m;if(!x)return 0x700;
++    unsigned f=p->focal_mm10*100u;
++    /* distance in millimetres, using a rigid lens at infinity. */
++    unsigned mm=(p->focal_mm10*(f+x))/(10u*x);
+     unsigned e=0,v=mm;while(v>1){v>>=1;e++;}
+     unsigned q=mm<<(30-e),frac=0;
+     for(unsigned i=0;i<6;i++) {
+@@ -172,7 +162,6 @@ static unsigned encode_distance(unsigned mm) {
+     int result=384+(int)(e*64+frac)-638;
+     return result<0?0:result>0x700?0x700:(unsigned)result;
+ }
+-static unsigned distance_code(unsigned count) {return encode_distance(distance_mm(count));}
+ static unsigned count_for_distance(unsigned code) {
+     if(code>=0x700)return 0;
+     unsigned lo=0,hi=limit();
+@@ -230,7 +219,7 @@ static void descriptions(void) {
+     const struct lens_profile *p=profile();
+     capability();
+     volatile uint8_t *m7=PTR(0x20000041);
+-    m7[6]=1; m7[12]=0x60; /* experimental version 0.60, not an official .05 */
++    m7[6]=1; m7[12]=0x58; /* experimental version 0.58, not an official .05 */
+     put16(m7+15,0xc563u+index_now());
+     volatile uint8_t *m8=PTR(0x20000081);
+     m8[15]=1; /* native single-position feedback; no eight-sample trace claim */
+@@ -301,21 +290,6 @@ int patch_dispatch(void) {
+         CTX->file_requests++;
+         STOCK_QUEUE(id,0,id==0x3a?32:500,20);return 1;
+     }
+-    if(id==8 && RX[3]==2 && n==17)
+-        CTX->capture_iris=(RX[7]&0x80u)==0;
+-    if(id==0x1b && !FN_BOOT_MODE) {
+-        /* Stock 0x0eaa falls through into lens registration even when
+-         * the request has no valid registration code. Outside Fn boot
+-         * keep the existing stock TX template and queue, never write Flash. */
+-        if(n==19 && RX[3]==2) {
+-            volatile uint8_t *iris=PTR(0x2000027d);
+-            unsigned fixed=get16(PTR(0x20000081)+6);
+-            put16(iris+6,fixed);put16(iris+8,fixed);
+-            iris[10]=0;iris[15]|=1;
+-            STOCK_QUEUE(0x1b,RX[6],19,20);
+-        }
+-        return 1;
+-    }
+     if(id!=4)return 0;
+     if(n<22)return 1;
+     unsigned end=n-3,off=19;
+@@ -355,19 +329,10 @@ int patch_prepare(unsigned id,unsigned n) {
+         if(n>256){H(0x2000058a)=0;return 1;}
+         copy(BIG,PTR(src),n);
+         if(id==5) {
+-            unsigned mm=distance_mm(current());
+-            put16(BIG+26,encode_distance(mm));
+-            if(!FN_BOOT_MODE)BIG[29]=coarse_distance(mm);
++            unsigned d=distance_code(current());put16(BIG+26,d);
+             BIG[28]=(uint8_t)((BIG[28]&~0x40u)|0x80u|
+                              (B(0x200006b4)?0x40u:0u));
+         }
+-        if(id==0x28 && n==44 && !FN_BOOT_MODE) {
+-            const volatile uint8_t *live=PTR(0x2000019e);
+-            unsigned mm=distance_mm(current());
+-            put16(BIG+6,encode_distance(mm));BIG[9]=coarse_distance(mm);
+-            put16(BIG+15,CTX->capture_iris?get16(live+6):0);
+-            copy(BIG+29,live+50,9);
+-        }
+         if(id==6) {
+             unsigned now=current(),m=limit(),pos=4096+now*4;
+             unsigned dir=B(0x200006b4);

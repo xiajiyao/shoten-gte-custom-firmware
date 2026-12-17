@@ -1,0 +1,9 @@
+{
+  "profiles_and_boot_modes": 12,
+  "encoder_cases": 501,
+  "dma_frames": 24,
+  "compound_target_060": 100,
+  "compound_target_064": 300,
+  "reverse_target_064": 40,
+  "scope": "Synthetic ARM only, no evidence of queries at camera touch time"
+}

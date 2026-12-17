@@ -131,6 +131,8 @@ def main():
     for addr,name,expected in [(0x08020b64,'patch_dispatch_entry','f8b5f14847798679'),
                                (0x080221b4,'patch_prepare_entry','38b504460d460b2c'),
                                (0x08021544,'patch_drive_limit','044a11684a429042'),
+                               (0x08022e20,'patch_service_entry','fef7eefdfef7a4ff'),
+                               (0x08022e40,'patch_ready_entry','234890f800010328'),
                                (0x08021c94,'patch_motion_poll_entry','10b5314800780028')]:
         off=addr-APP+16
         if stock[off:off+8].hex()!=expected:raise ValueError('hook bytes do not match stock image')
@@ -139,9 +141,9 @@ def main():
     image.extend(b'\xff'*(offset-len(image)));image.extend(payload)
     if len(image)-16>0x20000:raise ValueError('exceeds original application sector')
     dist=ROOT/'dist';dist.mkdir(exist_ok=True)
-    name='GTE_ALL_EXP056.bin';(dist/name).write_bytes(image)
+    name='GTE_ALL_EXP064.bin';(dist/name).write_bytes(image)
     (dist/'GTE_STOCK_Ver04.bin').write_bytes(stock)
-    manifest={'artifact':name,'version':'0.56','status':'experimental_unvalidated_on_hardware','stock_sha256':STOCK_HASH,
+    manifest={'artifact':name,'version':'0.64','status':'experimental_unvalidated_on_hardware','stock_sha256':STOCK_HASH,
               'sha256':hashlib.sha256(image).hexdigest(),'bytes':len(image),'extension_bytes':len(payload),
               'extension_address':hex(EXT),'reserved_ram':['0x20001000','0x20001800'],
               'patches':patches,'symbols':{k:hex(v) for k,v in symbols.items() if k.startswith('patch_')},
@@ -152,6 +154,11 @@ def main():
                         'af_accuracy_improved_verified':False,'af_s_supported':False,
                         'two_second_auto_return_implemented':False,'drive_ceiling_increased':True,
                         'motor_speed_increase_measured':False},
+              'changes_from_060':['normal G35 only: advertise and answer 22/2E queries, retain explicit Stop and bounded Move parsing'],
+              'changes_from_063':[
+                  'guard pending TX descriptors in normal states 5/6, serialize 05/06 with requests',
+                  'four deferred class 2 queries (19/1B/28 hex), stock RX slot on overflow',
+                  '03/04 and power-down bypass the query FIFO and retain stock busy guard'],
               'changes_from_054':[
                   'retain the exact 0.54 drive limit and taper; no additional increase in peak drive',
                   'complete a normal AF move after repeated stable in-tolerance position observations, followed by the original physical stop',
@@ -163,6 +170,10 @@ def main():
                   'in normal boot, report one fixed camera aperture: F2.0 for G35',
                   'retain the original adjustable aperture range when Fn is held at power-on so focal-length registration remains available',
                   'retain native E-mount identity and all 0.55 focus and motor behavior'],
+              'changes_from_056':['handle explicit Stop after known-length unsupported records in normal class-1 AF packets'],
+              'touch_freeze_resolved_on_camera':False,
+              'changes_from_058':['synchronize 05/28 distances and fixed descriptors, restrict registration to Fn boot, settle fixed iris immediately'],
+              'touch_tracking_latency_verified':False,
               'settled_completion_policy':{
                   'stock_timer_tick_us_nominal':10,'minimum_settle_ticks':1200,
                   'minimum_settle_ms_nominal':12,'target_tolerance_counts':3,
@@ -191,11 +202,12 @@ def main():
                   'user could not confirm further speed improvement with 0.54 and requested bottleneck review',
                   'user cancelled automatic return, paused video AF work and requested another speed increase'],
               'not_yet_verified':[
+                  'touch tracking selection and retargeting before exposure, physical RX timing',
                   'A7 IV body dial actually locks at F2.0 in normal G35 mode',
                   'Fn registration still accepts F5.6, persists 35mm and returns to F2.0 after remount',
-                  'actual 0.56 focus completion latency, settling, overshoot, current and temperature',
+                  'actual 0.64 focus completion latency, settling, overshoot, current and temperature',
                   'the new drive policy with every physical lens and target distance',
-                  'actual 0.56 update and recovery behavior']}
+                  'actual 0.64 update and recovery behavior']}
     (dist/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
     (build/'symbols.json').write_text(json.dumps(symbols,indent=2)+'\n')
     print(json.dumps({k:manifest[k] for k in ['artifact','bytes','extension_bytes','sha256','status']},indent=2))

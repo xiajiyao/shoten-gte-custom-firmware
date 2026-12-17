@@ -1,0 +1,72 @@
+{
+  "status": "PASS",
+  "normal_cycle_frames_equal": 6,
+  "fn_unchanged": true,
+  "arrival_during_dma": true,
+  "scope": "Synthetic ARM timings only. No physical RX, camera tracking or motor model.",
+  "replay": {
+    "63": {
+      "0": [
+        "0x28"
+      ],
+      "1": [
+        "0x28"
+      ],
+      "10": [
+        "0x28"
+      ],
+      "19": [
+        "0x28"
+      ],
+      "20": [
+        "0x1b",
+        "0x28"
+      ],
+      "21": [
+        "0x1b",
+        "0x28"
+      ],
+      "60": [
+        "0x1b",
+        "0x28"
+      ]
+    },
+    "64": {
+      "0": [
+        "0x1b",
+        "0x28"
+      ],
+      "1": [
+        "0x1b",
+        "0x28"
+      ],
+      "10": [
+        "0x1b",
+        "0x28"
+      ],
+      "19": [
+        "0x1b",
+        "0x28"
+      ],
+      "20": [
+        "0x1b",
+        "0x28"
+      ],
+      "21": [
+        "0x1b",
+        "0x28"
+      ],
+      "60": [
+        "0x1b",
+        "0x28"
+      ]
+    }
+  },
+  "pair_cases": 378,
+  "full_fifo_with_waiting_rx": 6,
+  "status_pair_orderings": 2,
+  "invalid_dropped": true,
+  "other_request_preserved": true,
+  "shutdown_priority": true,
+  "stop_and_G35_query_preserved": true
+}

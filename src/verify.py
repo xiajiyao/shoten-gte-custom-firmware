@@ -346,7 +346,7 @@ def compare_053_protocol_and_drive(board,stock,index):
             check(board.prepare(mid,n)==old.prepare(mid,n),
                   '0.53 capabilities, status, optical descriptions and lens name preserved')
     a=bytearray(board.prepare(7,43));b=bytearray(old.prepare(7,43))
-    check(a[12]==0x56 and b[12]==0x53,'firmware version advances from 0.53 to 0.56')
+    check(a[12]==0x64 and b[12]==0x53,'firmware version advances from 0.53 to 0.64')
     for packet in [a,b]:packet[12]=0;packet[-3:-1]=b'\0\0'
     check(a==b,'camera identity differs only in version and corresponding checksum')
     for b in [old,board]:b.request(0x3d,b'\0')
@@ -491,7 +491,7 @@ def settled_completion_checks(image,stock,index):
     for tick in range(100,1200,100):poll(b,tick,100)
     check(not stopped(b),'clock reset starts a new observation window')
     poll(b,1200,100);check(stopped(b),'settling resumes after a complete post-reset interval')
-    return {'prior_054_stop_ticks':latencies[0],'new_056_stop_ticks':latencies[1],
+    return {'prior_054_stop_ticks':latencies[0],'new_064_stop_ticks':latencies[1],
             'nominal_stock_tick_us':10,'physical_motor_or_camera_timing_measured':False}
 
 def dma_cycle(board,mid,n):
@@ -562,14 +562,14 @@ def aperture_mode_checks(image,stock,index):
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('stock',type=Path);a=ap.parse_args()
-    stock=a.stock.read_bytes();image=(ROOT/'dist/GTE_ALL_EXP056.bin').read_bytes()
+    stock=a.stock.read_bytes();image=(ROOT/'dist/GTE_ALL_EXP064.bin').read_bytes()
     manifest=json.loads((ROOT/'dist/manifest.json').read_text())
     check(hashlib.sha256(stock).hexdigest()==build.STOCK_HASH,'known stock hash')
     check(hashlib.sha256(image).hexdigest()==manifest['sha256'],'output hash matches manifest')
     allowed=set()
     for p in manifest['patches']:
         at=int(p['file_offset'],16);allowed.update(range(at,at+len(bytes.fromhex(p['after']))))
-    check(all(a==b or i in allowed for i,(a,b) in enumerate(zip(stock,image))),'base image changes confined to reset vector and four entry hooks')
+    check(all(a==b or i in allowed for i,(a,b) in enumerate(zip(stock,image))),'base image changes confined to reset vector and six entry hooks')
     check(image[:16]==stock[:16],'vendor update header preserved byte for byte')
     check(image[16:20]==stock[16:20],'initial stack preserved')
     check(image[24:16+0x188]==stock[24:16+0x188],'all other interrupt vectors preserved')
@@ -581,7 +581,7 @@ def main():
         check(early_id[6]==1 and int.from_bytes(early_id[15:17],'little')==0xc563+i,'saved lens selected before the early identity handshake')
         b=Board(image,stock,i)
         m7=b.prepare(7,43);check(m7[6]==1,'native E-mount identity')
-        check(m7[12]==0x56,'camera-facing experimental version is 0.56')
+        check(m7[12]==0x64,'camera-facing experimental version is 0.64')
         check(int.from_bytes(m7[15:17],'little')==0xc563+i,'per-lens experimental ID')
         m8=b.prepare(8,210);check(m8[15]==1,'native single-position feedback descriptor')
         m5=b.prepare(5,105);check(int.from_bytes(m5[30:32],'little')==p['nominal']*10,'selected lens focal length')

@@ -1,0 +1,6 @@
+{
+  "live_capture_pairs": 132,
+  "normal_iris_no_flash": 168,
+  "post_capture_stops": 12,
+  "scope": "ARM only, no camera touch events or timing"
+}

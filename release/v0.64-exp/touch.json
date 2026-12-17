@@ -1,0 +1,29 @@
+{
+  "scope": "Synthetic ARM only. No camera trace or hardware.",
+  "results": {
+    "64": {
+      "mixed_stop_ack": 84,
+      "mixed_stop_missed": 0,
+      "normal_stop_ack": 24,
+      "no_false_stop": 108
+    },
+    "55": {
+      "mixed_stop_ack": 0,
+      "mixed_stop_missed": 84,
+      "normal_stop_ack": 24,
+      "no_false_stop": 108
+    },
+    "56": {
+      "mixed_stop_ack": 0,
+      "mixed_stop_missed": 84,
+      "normal_stop_ack": 24,
+      "no_false_stop": 108
+    },
+    "58": {
+      "mixed_stop_ack": 84,
+      "mixed_stop_missed": 0,
+      "normal_stop_ack": 24,
+      "no_false_stop": 108
+    }
+  }
+}

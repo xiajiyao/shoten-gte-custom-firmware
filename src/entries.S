@@ -68,3 +68,24 @@ patch_motion_poll_entry:
   ldr r12, =0x08021c9d
   bx r12
 .ltorg
+
+/* Replace the two main-loop calls. Keep the stock RX pin check at 2e28. */
+.balign 4
+.global patch_service_entry
+.thumb_func
+patch_service_entry:
+  bl patch_service
+  ldr r12, =0x08022e29
+  bx r12
+
+/* Supply the condition for the original BNE at 2e48. Stock busy guard
+ * and dispatcher (including the caller's r4) stay in place. */
+.balign 4
+.global patch_ready_entry
+.thumb_func
+patch_ready_entry:
+  bl patch_ready
+  cmp r0, #1
+  ldr r12, =0x08022e49
+  bx r12
+.ltorg

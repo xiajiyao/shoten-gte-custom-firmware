@@ -1,0 +1,158 @@
+diff --git a/src/build.py b/src/build.py
+index 93a7bf9..09330d3 100644
+--- a/src/build.py
++++ b/src/build.py
+@@ -139,9 +139,9 @@ def main():
+     image.extend(b'\xff'*(offset-len(image)));image.extend(payload)
+     if len(image)-16>0x20000:raise ValueError('exceeds original application sector')
+     dist=ROOT/'dist';dist.mkdir(exist_ok=True)
+-    name='GTE_ALL_EXP063.bin';(dist/name).write_bytes(image)
++    name='GTE_ALL_EXP060.bin';(dist/name).write_bytes(image)
+     (dist/'GTE_STOCK_Ver04.bin').write_bytes(stock)
+-    manifest={'artifact':name,'version':'0.63','status':'experimental_unvalidated_on_hardware','stock_sha256':STOCK_HASH,
++    manifest={'artifact':name,'version':'0.60','status':'experimental_unvalidated_on_hardware','stock_sha256':STOCK_HASH,
+               'sha256':hashlib.sha256(image).hexdigest(),'bytes':len(image),'extension_bytes':len(payload),
+               'extension_address':hex(EXT),'reserved_ram':['0x20001000','0x20001800'],
+               'patches':patches,'symbols':{k:hex(v) for k,v in symbols.items() if k.startswith('patch_')},
+@@ -167,7 +167,6 @@ def main():
+               'touch_freeze_resolved_on_camera':False,
+               'changes_from_058':['synchronize 05/28 distances and fixed descriptors, restrict registration to Fn boot, settle fixed iris immediately'],
+               'touch_tracking_latency_verified':False,
+-              'changes_from_060':['normal G35 only: advertise and answer 22/2E queries, retain explicit Stop and bounded Move parsing'],
+               'settled_completion_policy':{
+                   'stock_timer_tick_us_nominal':10,'minimum_settle_ticks':1200,
+                   'minimum_settle_ms_nominal':12,'target_tolerance_counts':3,
+@@ -198,9 +197,9 @@ def main():
+               'not_yet_verified':[
+                   'A7 IV body dial actually locks at F2.0 in normal G35 mode',
+                   'Fn registration still accepts F5.6, persists 35mm and returns to F2.0 after remount',
+-                  'actual 0.63 focus completion latency, settling, overshoot, current and temperature',
++                  'actual 0.60 focus completion latency, settling, overshoot, current and temperature',
+                   'the new drive policy with every physical lens and target distance',
+-                  'actual 0.63 update and recovery behavior']}
++                  'actual 0.60 update and recovery behavior']}
+     (dist/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
+     (build/'symbols.json').write_text(json.dumps(symbols,indent=2)+'\n')
+     print(json.dumps({k:manifest[k] for k in ['artifact','bytes','extension_bytes','sha256','status']},indent=2))
+diff --git a/src/patch.c b/src/patch.c
+index 31de7c7..1619071 100644
+--- a/src/patch.c
++++ b/src/patch.c
+@@ -1,5 +1,5 @@
+ /* Experimental SHOTEN GTE .04 extension. Not hardware-validated.
+- * 0.63 G35 position/distance queries using the existing 0.60 focus model.
++ * 0.60 lab aligns fixed-aperture live and capture feedback.
+  * Calibration, PID gains, PWM timing and mechanical limits are retained.
+  * Fixed addresses are accepted only for the exact stock SHA-256 in build.py.
+  */
+@@ -29,7 +29,6 @@ struct context {
+     uint32_t settle_since, settle_last, early_completions;
+     uint16_t settle_anchor, settle_goal;
+     uint8_t settling, settle_samples;
+-    uint8_t answer_bytes, answers[12];
+ };
+ _Static_assert(sizeof(struct context) <= 0x100, "context exceeds reservation");
+
+@@ -221,17 +220,9 @@ static void apply_rows(volatile uint8_t *f,unsigned a,unsigned b) {
+     zero(f+a,6);zero(f+b,6);
+     f[b]=(uint8_t)(0x20u|(mantissa>>8));f[b+1]=(uint8_t)mantissa;
+ }
+-/* The G35 lab profile negotiates these two records as a pair. The
+- * registration session, every other lens and all motor limits stay stock
+- * relative to 0.60. No new trajectory is inferred from a lookup. */
+-static int g35_queries(void) {
+-    return !FN_BOOT_MODE && index_now()==2;
+-}
+-
+ static void capability(void) {
+     /* Advertise only implemented channels. Record IDs share this bitmap. */
+     volatile uint8_t *p=PTR(0x2000001e);zero(p,32);
+-    if(g35_queries()) {p[4]|=0x02u;p[5]|=0x20u;} /* 0x22, 0x2e */
+     const uint8_t ids[]={1,2,3,4,5,6,7,8,9,10,11,12,13,16,22,25,27,28,29,40,58,59,61,63};
+     for(unsigned i=0;i<sizeof(ids);i++){unsigned n=ids[i]-1;p[n/8]|=1u<<(n%8);}
+ }
+@@ -239,7 +230,7 @@ static void descriptions(void) {
+     const struct lens_profile *p=profile();
+     capability();
+     volatile uint8_t *m7=PTR(0x20000041);
+-    m7[6]=1; m7[12]=0x63; /* experimental version 0.63, not an official .05 */
++    m7[6]=1; m7[12]=0x60; /* experimental version 0.60, not an official .05 */
+     put16(m7+15,0xc563u+index_now());
+     volatile uint8_t *m8=PTR(0x20000081);
+     m8[15]=1; /* native single-position feedback; no eight-sample trace claim */
+@@ -277,7 +268,7 @@ static void descriptions(void) {
+ /* Once normal decoding stops, accept only a real Stop at a known record
+  * boundary. Never search operand bytes or launch previously ignored moves.
+  * Lengths include the tag (E-mount-protocol-RE, autofocus section 2.3).
+- * No Scan or Drive capability or completion is implied. */
++ * No Scan, Drive or query capability or completion is implied. */
+ static void trailing_stop(unsigned off,unsigned end) {
+     if (RX[3]!=1 || (B(0x20000441)!=5 && B(0x20000441)!=6))return;
+     while(off<end) {
+@@ -302,7 +293,6 @@ int patch_dispatch(void) {
+     ensure();unsigned n;
+     if(!rx_valid(&n)){CTX->rx_invalid++;return 1;}
+     unsigned id=RX[5];
+-    if(id==1 || id==0x0b || id==0x16)CTX->answer_bytes=0;
+     if(id==0x3d){descriptions();STOCK_QUEUE(0x3d,0,72,20);return 1;}
+     if(id==0x3a || id==0x3b) {
+         if(RX[3]!=3 || n<10)return 1;
+@@ -328,40 +318,14 @@ int patch_dispatch(void) {
+     }
+     if(id!=4)return 0;
+     if(n<22)return 1;
+-    unsigned end=n-3,off=19,after_query=0;
+-    unsigned state=B(0x20000441);
+-    int allow_query=RX[3]==1 && (state==5 || state==6) && g35_queries();
++    unsigned end=n-3,off=19;
+     while(off<end) {
+         unsigned tag=RX[off];
+         if(tag==0x2f){if(end-off<3)break;off+=3;continue;}
+-        if((tag==0x22 || tag==0x2e) && allow_query) {
+-            unsigned used=CTX->answer_bytes;
+-            if(end-off<3 || used>sizeof(CTX->answers)-3) {
+-                CTX->unsupported_commands++;trailing_stop(off,end);break;
+-            }
+-            unsigned arg=get16(RX+off+1),value;
+-            if(tag==0x22) {
+-                unsigned count=arg>4096?(arg-4096)/4:0,m=limit();
+-                value=distance_code(count>m?m:count);
+-            } else {
+-                /* Zero has undocumented semantics. Use the bounded near
+-                 * endpoint, consistent with the existing distance model. */
+-                value=4096+4*count_for_distance(arg);
+-            }
+-            CTX->answers[used]=(uint8_t)tag;
+-            put16(CTX->answers+used+1,value);
+-            CTX->answer_bytes=(uint8_t)(used+3);
+-            after_query=1;off+=3;continue;
+-        }
+         if(tag==0x1c){target((int)current(),0x1c);off++;continue;}
+         if(tag!=0x1d || end-off<5){CTX->unsupported_commands++;trailing_stop(off,end);break;}
+         unsigned operand=get16(RX+off+1),mode=RX[off+4]&7,now=current();int next;
+         if(operand==0x7fff){off+=5;continue;}
+-        /* Newly reachable compound Moves must be in-range absolute
+-         * positions. Never turn an unknown operand into end-stop travel. */
+-        if(after_query && (mode!=0 || operand<4096 || operand>4096+4*limit())) {
+-            CTX->unsupported_commands++;trailing_stop(off+5,end);break;
+-        }
+         if(mode==3)next=(int)count_for_distance(operand);
+         else if(mode==4)next=(int)now+(int16_t)operand/4;
+         else if(mode==6) {
+@@ -420,16 +384,6 @@ int patch_prepare(unsigned id,unsigned n) {
+              * native Stop completion carries 1, not that ordinal zero. */
+             for(unsigned at=45;at+3<n;at+=2)
+                 if(BIG[at]==0x1c)BIG[at+1]=1;
+-            /* Append after completion processing so operands equal to 1c
+-             * are never rewritten. The stock DMA scheduler reads 058a
+-             * again after preparation. Do not grow the stock template. */
+-            unsigned count=CTX->answer_bytes;
+-            if(count && count<=sizeof(CTX->answers) && (n==48 || n==50) && g35_queries()) {
+-                copy(BIG+n-3,CTX->answers,count);
+-                n+=count;
+-                H(0x2000058a)=(uint16_t)n;
+-            }
+-            CTX->answer_bytes=0;
+         }
+     } else if(id==0x3d) {
+         BIG[3]=2;BIG[4]=0;BIG[5]=0x3d;BIG[6]=1;

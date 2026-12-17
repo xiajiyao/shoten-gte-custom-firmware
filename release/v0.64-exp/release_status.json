@@ -1,0 +1,22 @@
+{
+  "tag": "v0.64-exp",
+  "camera_version": "0.64",
+  "release_date": "2026-12-17",
+  "release_type": "experimental_prerelease",
+  "artifact": "GTE_ALL_EXP064.bin",
+  "bytes": 34032,
+  "sha256": "c3f5d21632c50a9892082181bc3f6395a6caa60e98c2efe584c37af6567fb726",
+  "known_issues": [
+    {
+      "status": "open",
+      "cause_confirmed": false,
+      "setup": "SHOTEN GTE, Sony A7 IV, Planar G35/2, F2.0, stills, AF-C, Touch Tracking",
+      "description": "The tracking frame switches to the tapped target only after a photo is taken."
+    }
+  ],
+  "unverified_on_064": [
+    "Movie touch selection and switching (reported working on 0.63 only)",
+    "A7C II touch handling",
+    "Long-duration power drain while switched off"
+  ]
+}

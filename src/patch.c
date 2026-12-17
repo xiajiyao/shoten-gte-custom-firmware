@@ -1,5 +1,5 @@
 /* Experimental SHOTEN GTE .04 extension. Not hardware-validated.
- * 0.56 keeps 0.55 motion behavior and restores the fixed shooting aperture.
+ * 0.64 serializes pending replies on the 0.63 G35 query baseline.
  * Calibration, PID gains, PWM timing and mechanical limits are retained.
  * Fixed addresses are accepted only for the exact stock SHA-256 in build.py.
  */
@@ -21,14 +21,19 @@
 #define STOCK_MOTOR_STOP ((void (*)(void))0x08022089u)
 #define FN_BOOT_MODE B(0x20000446)
 
+enum { SLOTS = 4 };
+struct query { uint8_t id, param; };
 struct context {
     uint32_t magic;
     uint8_t file_selected, file_p0, file_p1, file_seq;
-    uint8_t profile_seen, rx_invalid, reserved[2];
+    uint8_t profile_seen, rx_invalid, capture_iris, reserved;
     uint32_t file_requests, focus_commands, unsupported_commands;
     uint32_t settle_since, settle_last, early_completions;
     uint16_t settle_anchor, settle_goal;
     uint8_t settling, settle_samples;
+    uint8_t answer_bytes, answers[12];
+    uint8_t head, used;
+    struct query fifo[SLOTS];
 };
 _Static_assert(sizeof(struct context) <= 0x100, "context exceeds reservation");
 
@@ -145,14 +150,24 @@ int patch_drive_limit(int demand) {
     return demand;
 }
 
-static unsigned distance_code(unsigned count) {
-    if(!count)return 0x700;
-    const struct lens_profile *p=profile();
-    unsigned m=limit();if(!m)return 0x700;
-    unsigned x=(count*4500u)/m;if(!x)return 0x700;
-    unsigned f=p->focal_mm10*100u;
-    /* distance in millimetres, using a rigid lens at infinity. */
-    unsigned mm=(p->focal_mm10*(f+x))/(10u*x);
+static unsigned distance_mm(unsigned count) {
+    unsigned m=limit();
+    if(!count || !m)return 0;
+    unsigned x=(count*4500u)/m;
+    if(!x)return 0;
+    unsigned lens=profile()->focal_mm10;
+    return lens*(lens*100u+x)/(10u*x);
+}
+
+/* Same rigid-lens estimate for both channels. Keep -1 at infinity and
+ * saturate at -128 rather than wrapping short distances to positive. */
+static uint8_t coarse_distance(unsigned mm) {
+    unsigned d=mm?(32000u+mm/2)/mm:1;
+    return (uint8_t)(0u-(d>128?128:(d?d:1)));
+}
+
+static unsigned encode_distance(unsigned mm) {
+    if(!mm)return 0x700;
     unsigned e=0,v=mm;while(v>1){v>>=1;e++;}
     unsigned q=mm<<(30-e),frac=0;
     for(unsigned i=0;i<6;i++) {
@@ -162,6 +177,7 @@ static unsigned distance_code(unsigned count) {
     int result=384+(int)(e*64+frac)-638;
     return result<0?0:result>0x700?0x700:(unsigned)result;
 }
+static unsigned distance_code(unsigned count) {return encode_distance(distance_mm(count));}
 static unsigned count_for_distance(unsigned code) {
     if(code>=0x700)return 0;
     unsigned lo=0,hi=limit();
@@ -209,9 +225,17 @@ static void apply_rows(volatile uint8_t *f,unsigned a,unsigned b) {
     zero(f+a,6);zero(f+b,6);
     f[b]=(uint8_t)(0x20u|(mantissa>>8));f[b+1]=(uint8_t)mantissa;
 }
+/* The G35 lab profile negotiates these two records as a pair. The
+ * registration session, every other lens and all motor limits stay stock
+ * relative to 0.60. No new trajectory is inferred from a lookup. */
+static int g35_queries(void) {
+    return !FN_BOOT_MODE && index_now()==2;
+}
+
 static void capability(void) {
     /* Advertise only implemented channels. Record IDs share this bitmap. */
     volatile uint8_t *p=PTR(0x2000001e);zero(p,32);
+    if(g35_queries()) {p[4]|=0x02u;p[5]|=0x20u;} /* 0x22, 0x2e */
     const uint8_t ids[]={1,2,3,4,5,6,7,8,9,10,11,12,13,16,22,25,27,28,29,40,58,59,61,63};
     for(unsigned i=0;i<sizeof(ids);i++){unsigned n=ids[i]-1;p[n/8]|=1u<<(n%8);}
 }
@@ -219,7 +243,7 @@ static void descriptions(void) {
     const struct lens_profile *p=profile();
     capability();
     volatile uint8_t *m7=PTR(0x20000041);
-    m7[6]=1; m7[12]=0x56; /* experimental version 0.56, not an official .05 */
+    m7[6]=1; m7[12]=0x64; /* experimental version 0.64, not an official .05 */
     put16(m7+15,0xc563u+index_now());
     volatile uint8_t *m8=PTR(0x20000081);
     m8[15]=1; /* native single-position feedback; no eight-sample trace claim */
@@ -254,6 +278,95 @@ static void descriptions(void) {
     }
 }
 
+/* Once normal decoding stops, accept only a real Stop at a known record
+ * boundary. Never search operand bytes or launch previously ignored moves.
+ * Lengths include the tag (E-mount-protocol-RE, autofocus section 2.3).
+ * No Scan or Drive capability or completion is implied. */
+static void trailing_stop(unsigned off,unsigned end) {
+    if (RX[3]!=1 || (B(0x20000441)!=5 && B(0x20000441)!=6))return;
+    while(off<end) {
+        unsigned size;
+        switch(RX[off]) {
+        case 0x1c:target((int)current(),0x1c);return;
+        case 0x1d:size=5;break;
+        case 0x22:case 0x2e:case 0x2f:size=3;break;
+        case 0x1f:size=14;break;
+        case 0x3c:size=8;break;
+        default:return;
+        }
+        if(size>end-off)return;
+        off+=size;
+    }
+}
+
+#define STOCK_STATUS ((void (*)(void))0x08021a01u)
+#define STOCK_TX     ((void (*)(void))0x08021d71u)
+#define RX_STATE B(0x20000690)
+#define SESSION B(0x20000441)
+
+static void fixed_iris(unsigned param) {
+    volatile uint8_t *iris=PTR(0x2000027d);
+    unsigned fixed=get16(PTR(0x20000081)+6);
+    put16(iris+6,fixed);put16(iris+8,fixed);
+    iris[10]=0;iris[15]|=1;
+    STOCK_QUEUE(0x1b,param,19,20);
+}
+
+static int normal_session(void) {
+    unsigned state=SESSION;
+    return (state==5 || state==6) && !FN_BOOT_MODE && CTX->magic==MAGIC;
+}
+
+static int tx_occupied(void) {
+    /* Length is set immediately. Busy alone misses the pre-DMA delay. */
+    return H(0x2000058a) || B(0x20000585) || B(0x20000584);
+}
+
+/* Only the foreground loop owns this FIFO. Leave timekeeping, DMA, IRQ
+ * and the original per-frame delay entirely to the stock transmitter. */
+void patch_service(void) {
+    if(!normal_session()) {
+        CTX->used=CTX->head=0;
+        STOCK_STATUS();
+    } else if(!tx_occupied()) {
+        if(SESSION==6) {
+            STOCK_STATUS(); /* complete the 05/06 pair first */
+        } else if(CTX->used) {
+            unsigned i=CTX->head;
+            unsigned id=CTX->fifo[i].id, param=CTX->fifo[i].param;
+            CTX->head=(i+1)%SLOTS;
+            CTX->used--;
+            if(id==0x1b)fixed_iris(param);
+            else STOCK_QUEUE(id,param,id==0x19?10:44,20);
+        } else if(RX_STATE!=3) {
+            STOCK_STATUS(); /* leave the 05 request flag set until serviced */
+        }
+    }
+    STOCK_TX();
+}
+
+int patch_ready(void) {
+    if(RX_STATE!=3)return 0;
+    if(!normal_session())return 1;
+    unsigned id=RX[5], n;
+    /* Cyclic inputs do not schedule replies. Power-down intentionally
+     * supersedes outstanding queries, with stock busy and validation. */
+    if(id==3 || id==4 || id==0x16)return 1;
+    if(!tx_occupied() && !CTX->used && SESSION!=6)return 1;
+    /* Derive descriptors only from validated, self-contained requests.
+     * All other frames wait in the original RX slot. Never write RX data. */
+    if(CTX->used<SLOTS && RX[3]==2 &&
+       (id==0x19 || id==0x28 || id==0x1b) && rx_valid(&n) &&
+       n==(id==0x1b?19u:10u)) {
+        unsigned i=(CTX->head+CTX->used)%SLOTS;
+        CTX->fifo[i].id=(uint8_t)id;
+        CTX->fifo[i].param=RX[6];
+        CTX->used++;
+        RX_STATE=0;
+    }
+    return 0;
+}
+
 /* Called instead of the stock input dispatcher; 0 delegates to its unchanged
  * first instructions, 1 consumes this input. The stock RX buffer is reused.
  */
@@ -261,6 +374,7 @@ int patch_dispatch(void) {
     ensure();unsigned n;
     if(!rx_valid(&n)){CTX->rx_invalid++;return 1;}
     unsigned id=RX[5];
+    if(id==1 || id==0x0b || id==0x16)CTX->answer_bytes=0;
     if(id==0x3d){descriptions();STOCK_QUEUE(0x3d,0,72,20);return 1;}
     if(id==0x3a || id==0x3b) {
         if(RX[3]!=3 || n<10)return 1;
@@ -269,23 +383,60 @@ int patch_dispatch(void) {
         CTX->file_requests++;
         STOCK_QUEUE(id,0,id==0x3a?32:500,20);return 1;
     }
+    if(id==8 && RX[3]==2 && n==17)
+        CTX->capture_iris=(RX[7]&0x80u)==0;
+    if(id==0x1b && !FN_BOOT_MODE) {
+        /* Stock 0x0eaa falls through into lens registration even when
+         * the request has no valid registration code. Outside Fn boot
+         * keep the existing stock TX template and queue, never write Flash. */
+        if(n==19 && RX[3]==2) {
+            fixed_iris(RX[6]);
+        }
+        return 1;
+    }
     if(id!=4)return 0;
     if(n<22)return 1;
-    unsigned end=n-3,off=19;
+    unsigned end=n-3,off=19,after_query=0;
+    unsigned state=B(0x20000441);
+    int allow_query=RX[3]==1 && (state==5 || state==6) && g35_queries();
     while(off<end) {
         unsigned tag=RX[off];
         if(tag==0x2f){if(end-off<3)break;off+=3;continue;}
+        if((tag==0x22 || tag==0x2e) && allow_query) {
+            unsigned used=CTX->answer_bytes;
+            if(end-off<3 || used>sizeof(CTX->answers)-3) {
+                CTX->unsupported_commands++;trailing_stop(off,end);break;
+            }
+            unsigned arg=get16(RX+off+1),value;
+            if(tag==0x22) {
+                unsigned count=arg>4096?(arg-4096)/4:0,m=limit();
+                value=distance_code(count>m?m:count);
+            } else {
+                /* Zero has undocumented semantics. Use the bounded near
+                 * endpoint, consistent with the existing distance model. */
+                value=4096+4*count_for_distance(arg);
+            }
+            CTX->answers[used]=(uint8_t)tag;
+            put16(CTX->answers+used+1,value);
+            CTX->answer_bytes=(uint8_t)(used+3);
+            after_query=1;off+=3;continue;
+        }
         if(tag==0x1c){target((int)current(),0x1c);off++;continue;}
-        if(tag!=0x1d || end-off<5){CTX->unsupported_commands++;break;}
+        if(tag!=0x1d || end-off<5){CTX->unsupported_commands++;trailing_stop(off,end);break;}
         unsigned operand=get16(RX+off+1),mode=RX[off+4]&7,now=current();int next;
         if(operand==0x7fff){off+=5;continue;}
+        /* Newly reachable compound Moves must be in-range absolute
+         * positions. Never turn an unknown operand into end-stop travel. */
+        if(after_query && (mode!=0 || operand<4096 || operand>4096+4*limit())) {
+            CTX->unsupported_commands++;trailing_stop(off+5,end);break;
+        }
         if(mode==3)next=(int)count_for_distance(operand);
         else if(mode==4)next=(int)now+(int16_t)operand/4;
         else if(mode==6) {
             unsigned scale=H(0x2000021a);if(!scale || scale>1024)scale=8;
             next=(int)now+((int32_t)(int16_t)operand*(int)scale)/4;
         } else if(mode<=2)next=((int)operand-4096)/4;
-        else {CTX->unsupported_commands++;break;}
+        else {CTX->unsupported_commands++;trailing_stop(off+5,end);break;}
         target(next,0x1d);CTX->focus_commands++;off+=5;
     }
     return 1;
@@ -308,9 +459,18 @@ int patch_prepare(unsigned id,unsigned n) {
         if(n>256){H(0x2000058a)=0;return 1;}
         copy(BIG,PTR(src),n);
         if(id==5) {
-            unsigned d=distance_code(current());put16(BIG+26,d);
+            unsigned mm=distance_mm(current());
+            put16(BIG+26,encode_distance(mm));
+            if(!FN_BOOT_MODE)BIG[29]=coarse_distance(mm);
             BIG[28]=(uint8_t)((BIG[28]&~0x40u)|0x80u|
                              (B(0x200006b4)?0x40u:0u));
+        }
+        if(id==0x28 && n==44 && !FN_BOOT_MODE) {
+            const volatile uint8_t *live=PTR(0x2000019e);
+            unsigned mm=distance_mm(current());
+            put16(BIG+6,encode_distance(mm));BIG[9]=coarse_distance(mm);
+            put16(BIG+15,CTX->capture_iris?get16(live+6):0);
+            copy(BIG+29,live+50,9);
         }
         if(id==6) {
             unsigned now=current(),m=limit(),pos=4096+now*4;
@@ -328,6 +488,16 @@ int patch_prepare(unsigned id,unsigned n) {
              * native Stop completion carries 1, not that ordinal zero. */
             for(unsigned at=45;at+3<n;at+=2)
                 if(BIG[at]==0x1c)BIG[at+1]=1;
+            /* Append after completion processing so operands equal to 1c
+             * are never rewritten. The stock DMA scheduler reads 058a
+             * again after preparation. Do not grow the stock template. */
+            unsigned count=CTX->answer_bytes;
+            if(count && count<=sizeof(CTX->answers) && (n==48 || n==50) && g35_queries()) {
+                copy(BIG+n-3,CTX->answers,count);
+                n+=count;
+                H(0x2000058a)=(uint16_t)n;
+            }
+            CTX->answer_bytes=0;
         }
     } else if(id==0x3d) {
         BIG[3]=2;BIG[4]=0;BIG[5]=0x3d;BIG[6]=1;
